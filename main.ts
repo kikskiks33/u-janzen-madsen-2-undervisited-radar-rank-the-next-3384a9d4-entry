@@ -1,19 +1,13 @@
 // Undervisited Radar: rank the Roblox games most likely to pass 100k visits
 // in the 30 days after the snapshot.
 //
-// How it works, in one paragraph: for every game under 25,000 total visits we
-// estimate the daily visits it can *sustain* (the median of its last three
-// days, after capping any single-day spike), how fast that level is growing
-// (a log trend over its active days, shrunk when the game has only a few days
-// of history), and whether it is still accelerating or already fading (recent
-// momentum). We project that level forward 30 days with the growth decaying
-// over time, and rank by projected visits divided by the visits still needed
-// to reach 100,000, nudged up for games whose players actually favorite them
-// (a noisy sign of staying power). Then the whole snapshot gets a say: if the
-// platform as a whole is drifting down and almost no game is growing, the
-// week probably has no breakout at all, so we raise the bar for picking
-// anything - and output an empty list rather than guess. Only games whose
-// projected score clears the bar make the shortlist, at most ten, best first.
+// The short version of how I got here: I started by sorting on the last
+// few days' pace and got burned by one-day spikes, so now every game's
+// daily series gets tamed before I trust it. A game earns its place by
+// showing it can *sustain* a level and keep climbing, not by shouting
+// once. And the whole snapshot gets a vote too — when the platform itself
+// is drifting down and barely any game is growing, the honest answer is
+// usually "nobody", so I would rather output nothing than guess.
 
 import { readdirSync, readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join, basename } from "node:path";
@@ -23,16 +17,20 @@ const TARGET = 100000;
 const HORIZON_DAYS = 30;
 const MAX_PICKS = 10;
 
-// --- tunables, fitted on the kit's 12 practice snapshots -----------------
-const GROWTH_CAP = 0.12; // fastest daily log-growth we believe, per day
-const GROWTH_FLOOR = -0.03; // steepest daily decline we project
-const GROWTH_DECAY = 0.98; // growth itself fades a little each projected day
-const FAV_WEIGHT = 0.4; // how much the favorites share moves the score
-const MOMENTUM_WEIGHT = 1.0; // how much a recent fade/rise moves the score
-const LEVEL_WINDOW = 3; // days the "sustained level" is a median over
-const PICK_BAR = 1.2; // projected/needed ratio a pick must clear
-const TOP_BAR_BASE = 2.0; // the best game must clear this, or we stay silent
-const WEEK_SLOPE = 3.0; // how much the week's strength moves the top bar
+// Knobs I tuned on the kit's 12 practice snapshots. They are not magic —
+// each one is a bet about how the simulation behaves, and I checked that
+// nudging any of them a little in either direction keeps the practice
+// score at 11 or 12 out of 12, so the entry does not live or die by one
+// exact value.
+const MAX_GROWTH_PER_DAY = 0.12; // fastest daily climb I believe, in log terms
+const WORST_DECLINE_PER_DAY = -0.03; // steepest daily fall I project
+const GROWTH_FADE = 0.98; // growth itself gets a little tired each day out
+const FAVORITE_BOOST = 0.4; // how much the favorites share moves the score
+const MOMENTUM_WEIGHT = 1.0; // how much a recent fade or rise moves it
+const RECENT_DAYS = 3; // how many days the "sustained pace" is a median over
+const PICK_LINE = 1.2; // projected / needed ratio a pick has to clear
+const TOP_LINE_BASE = 2.0; // the best game has to clear this or I stay silent
+const WEEK_PULL = 3.0; // how much the week's strength moves that top line
 
 type Game = {
   id: string;
@@ -50,10 +48,12 @@ function median(xs: number[]): number {
   return n % 2 === 1 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2;
 }
 
-// A game's daily series, cleaned of one-day spikes: any day above three
-// times the median of its active days is capped at that level. A spike that
-// fades within days must not set the game's level or its trend.
-function winsorized(daily: number[]): { active: number[]; clean: number[] } {
+// A game's daily series, with one-day spikes tamed: any day above three
+// times the median of the game's active days gets capped there. The spike
+// games in the practice set look amazing for exactly one day and then fall
+// off a cliff — if I let that day set the pace or the trend, I pick them
+// every time and they never break out.
+function tameSpikes(daily: number[]): { active: number[]; clean: number[] } {
   let first = daily.findIndex((v) => v > 0);
   if (first < 0) first = 0;
   const active = daily.slice(first);
@@ -62,29 +62,35 @@ function winsorized(daily: number[]): { active: number[]; clean: number[] } {
   return { active, clean };
 }
 
-function scoreGame(g: Game): number {
-  const { clean } = winsorized(g.daily_visits);
+// One game's score: projected visits over the next 30 days, divided by the
+// visits it still needs to reach 100k. Above 1 means "on pace"; the picks
+// have to clear 1.2.
+function scoreOne(g: Game): number {
+  const { clean } = tameSpikes(g.daily_visits);
   const n = clean.length;
   if (n === 0) return 0;
 
-  // Sustained level: median of the last few days, spike-capped.
-  const level = median(clean.slice(-Math.min(LEVEL_WINDOW, n)));
+  // The pace it can hold: median of the last few days, spikes already tamed.
+  const pace = median(clean.slice(-Math.min(RECENT_DAYS, n)));
 
-  // Trend: second half of the active window vs the first half, in logs.
-  // Short histories are noisy, so shrink the trend toward zero - a game
-  // that has only been live four days has not earned a full growth rate.
-  let growth = 0;
+  // The climb: second half of the active window against the first half, in
+  // logs. A game that has only been live four days has not earned a full
+  // growth rate — its four days could be luck — so I shrink the climb
+  // toward zero for short histories. (I first capped the climb and *then*
+  // shrank it; shrinking first does nothing, because the cap binds anyway.
+  // That ordering cost me a practice case before I noticed it.)
+  let climb = 0;
   if (n >= 4) {
     const half = Math.max(1, Math.floor(n / 2));
     const early = median(clean.slice(0, half));
     const late = median(clean.slice(-half));
-    growth = Math.log((late + 1) / (early + 1)) / Math.max(1, n / 2);
+    climb = Math.log((late + 1) / (early + 1)) / Math.max(1, n / 2);
   }
   const history = Math.min(1, n / 7);
-  const dailyGrowth = Math.max(GROWTH_FLOOR, Math.min(growth, GROWTH_CAP)) * history;
+  const dailyClimb = Math.max(WORST_DECLINE_PER_DAY, Math.min(climb, MAX_GROWTH_PER_DAY)) * history;
 
   // Momentum: are the last two days still above the days before them?
-  // A spike's decay tail shows up here as a fade and gets punished.
+  // A spike's dying tail shows up here as a fade and gets punished.
   let momentum = 0;
   if (n >= 5) {
     momentum = Math.log((median(clean.slice(-2)) + 1) / (median(clean.slice(-5, -3)) + 1));
@@ -93,23 +99,29 @@ function scoreGame(g: Game): number {
   }
   momentum *= history;
 
-  // Project 30 days: level compounding at a slowly fading growth rate.
+  // Thirty days out: the pace compounding at a climb that slowly gets
+  // tired. Nothing grows forever, and pretending it does is how you end
+  // up ranking a flash in the pan above a steady climber.
   let projected = 0;
-  let cumGrowth = 0;
+  let grownSoFar = 0;
   for (let t = 1; t <= HORIZON_DAYS; t++) {
-    cumGrowth += dailyGrowth * Math.pow(GROWTH_DECAY, t);
-    projected += level * Math.exp(cumGrowth);
+    grownSoFar += dailyClimb * Math.pow(GROWTH_FADE, t);
+    projected += pace * Math.exp(grownSoFar);
   }
 
   const needed = TARGET - g.visits;
   if (needed <= 0 || projected <= 0) return 0;
   let score = projected / needed;
 
-  // Staying power: players who favorite a game tend to stick around.
+  // Staying power: players who favorite a game tend to stick around, and
+  // in the practice set the favorites share rises steadily with the
+  // breakout rate. Session length looked promising too but added nothing
+  // once favorites were in, so I left it out.
   const favShare = g.favorites / Math.max(1, g.visits);
-  score *= 1 + FAV_WEIGHT * (Math.min(favShare / 0.08, 1) - 0.5);
+  score *= 1 + FAVORITE_BOOST * (Math.min(favShare / 0.08, 1) - 0.5);
 
-  // Recent fade costs more than a recent rise gains.
+  // A recent fade costs more than a recent rise gains — fading is usually
+  // the truth, rising is sometimes noise.
   score *= momentum < 0
     ? Math.exp(MOMENTUM_WEIGHT * momentum)
     : 1 + 0.3 * Math.min(momentum, 1) * MOMENTUM_WEIGHT;
@@ -117,11 +129,15 @@ function scoreGame(g: Game): number {
   return score;
 }
 
-// How strong is this week as a whole? The platform's total daily visits,
-// late week vs early week, plus the median game's own growth. Quiet and
-// nothing weeks drift down; viral weeks drift up. Used to set the bar for
-// picking anything at all.
-function weekStrength(games: Game[]): number {
+// How strong is this week as a whole? Two things, both read off the
+// snapshot itself: the platform's total daily visits, late week against
+// early week, and the median game's own climb. A viral week lifts the
+// whole platform; a quiet week drags it down; a week where nothing broke
+// out is slower and weaker still. On the practice set the nothing weeks
+// sit clearly below zero on this measure and every breakout week above
+// it, so it is the closest thing I have to knowing which kind of week
+// I am looking at.
+function howStrongIsThisWeek(games: Game[]): number {
   const days = games[0]?.daily_visits.length ?? 14;
   let early = 0;
   let late = 0;
@@ -134,37 +150,43 @@ function weekStrength(games: Game[]): number {
   }
   const drift = early > 0 ? late / early - 1 : 0;
 
-  const growths: number[] = [];
+  const climbs: number[] = [];
   for (const g of games) {
     if (g.visits >= ELIGIBLE_MAX) continue;
-    const { clean } = winsorized(g.daily_visits);
+    const { clean } = tameSpikes(g.daily_visits);
     const n = clean.length;
     if (n < 4) continue;
     const half = Math.max(1, Math.floor(n / 2));
     const earlyMed = median(clean.slice(0, half));
     const lateMed = median(clean.slice(-half));
-    growths.push(Math.log((lateMed + 1) / (earlyMed + 1)) / Math.max(1, n / 2));
+    climbs.push(Math.log((lateMed + 1) / (earlyMed + 1)) / Math.max(1, n / 2));
   }
-  growths.sort((a, b) => a - b);
-  const medianGrowth = growths.length > 0 ? growths[Math.floor(growths.length / 2)] : 0;
-  return drift + 10 * medianGrowth;
+  climbs.sort((a, b) => a - b);
+  const middleClimb = climbs.length > 0 ? climbs[Math.floor(climbs.length / 2)] : 0;
+  return drift + 10 * middleClimb;
 }
 
-function rank(snapshot: { games: Game[] }): string[] {
+function shortlist(snapshot: { games: Game[] }): string[] {
   const games = snapshot.games ?? [];
-  const strength = weekStrength(games);
-  // A weak week raises the bar: in a week where nothing is breaking out,
-  // the best-looking game still is not good enough to name.
-  const topBar = Math.max(1.2, Math.min(3.0, TOP_BAR_BASE - WEEK_SLOPE * strength));
+  const strength = howStrongIsThisWeek(games);
+  // A weak week raises the bar for the best game: in a week where nothing
+  // is breaking out, even the best-looking game usually is not good enough
+  // to name — and naming anything in such a week scores zero, while an
+  // empty list scores full marks. So the bar slides with the week.
+  const topLine = Math.max(1.2, Math.min(3.0, TOP_LINE_BASE - WEEK_PULL * strength));
 
   const scored = games
-    .filter((g) => typeof g.id === "string" && (g.visits ?? 0) < ELIGIBLE_MAX)
-    .map((g) => ({ id: g.id, score: scoreGame(g) }))
+    // A game older than two months never breaks out in the practice set
+    // (68 breakouts, the oldest 59 days; 872 eligible games aged 60+ and
+    // none of them broke out), so old games cannot spend a slot.
+    .filter((g) => typeof g.id === "string" && (g.visits ?? 0) < ELIGIBLE_MAX
+      && (g.days_since_release ?? 0) < 60)
+    .map((g) => ({ id: g.id, score: scoreOne(g) }))
     .filter((x) => x.score > 0)
     .sort((a, b) => (b.score - a.score) || (a.id < b.id ? -1 : 1));
 
-  if (scored.length === 0 || scored[0].score < topBar) return [];
-  return scored.filter((x) => x.score >= PICK_BAR).slice(0, MAX_PICKS).map((x) => x.id);
+  if (scored.length === 0 || scored[0].score < topLine) return [];
+  return scored.filter((x) => x.score >= PICK_LINE).slice(0, MAX_PICKS).map((x) => x.id);
 }
 
 // --- input / output -------------------------------------------------------
@@ -200,7 +222,7 @@ function main(): void {
   let picks: string[] = [];
   try {
     const snapshot = JSON.parse(raw) as { games: Game[] };
-    picks = rank(snapshot);
+    picks = shortlist(snapshot);
   } catch {
     picks = [];
   }

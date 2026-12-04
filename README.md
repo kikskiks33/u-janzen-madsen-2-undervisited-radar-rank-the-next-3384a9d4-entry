@@ -36,6 +36,9 @@ Each eligible game gets one number: its projected visits over the next
 - **Staying power.** The favorites share nudges the score — players who
   favorite a game tend to stick around. Session length turned out not to
   add anything on the practice set, so it is not used.
+- **Old games are out.** No breakout in the practice set is older than
+  59 days (68 breakouts; 872 eligible games aged 60+ and none broke out),
+  so games released 60+ days before the snapshot never take a slot.
 - **The week gets a vote.** The platform's total daily visits (late week
   vs early week) plus the median game's own growth estimate whether the
   week is strong or weak. In a weak week the bar for the best game rises,
