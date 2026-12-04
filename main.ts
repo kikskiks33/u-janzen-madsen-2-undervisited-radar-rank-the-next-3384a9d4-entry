@@ -169,20 +169,25 @@ function rank(snapshot: { games: Game[] }): string[] {
 
 // --- input / output -------------------------------------------------------
 // The grader mounts one case at /input/<id>.in and reads /output/<id>.out.
-// Locally (or if the mount is absent) we fall back to stdin -> stdout so
-// the program can be tried by hand.
+// The mount's location reaches the program through the environment
+// (MAKEFUN_INPUT_DIR / MAKEFUN_OUTPUT_DIR): in the container those are
+// /input and /output; on the process driver they are host directories. So
+// read the variables first, fall back to the container paths, and finally
+// to stdin -> stdout so the program can be tried by hand.
 function main(): void {
   let raw = "";
   let caseId = "";
   let outPath = "";
 
+  const inputDir = process.env.MAKEFUN_INPUT_DIR ?? "/input";
+  const outputDir = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
   try {
-    const names = existsSync("/input") ? readdirSync("/input").filter((f) => f.endsWith(".in")) : [];
+    const names = existsSync(inputDir) ? readdirSync(inputDir).filter((f) => f.endsWith(".in")) : [];
     if (names.length > 0) {
       names.sort();
       caseId = basename(names[0], ".in");
-      raw = readFileSync(join("/input", names[0]), "utf8");
-      outPath = join("/output", `${caseId}.out`);
+      raw = readFileSync(join(inputDir, names[0]), "utf8");
+      outPath = join(outputDir, `${caseId}.out`);
     }
   } catch {
     // fall through to stdin
@@ -202,7 +207,7 @@ function main(): void {
 
   const answer = JSON.stringify({ ranked: picks });
   if (outPath) {
-    mkdirSync("/output", { recursive: true });
+    mkdirSync(outputDir, { recursive: true });
     writeFileSync(outPath, answer + "\n", "utf8");
   } else {
     process.stdout.write(answer + "\n");
