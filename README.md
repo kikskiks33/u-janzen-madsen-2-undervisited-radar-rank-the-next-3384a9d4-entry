@@ -1,4 +1,4 @@
-# Undervisited Radar — rank the next Roblox breakout
+# Undervisited Radar — rank the next Roblox breakout (v3-lite)
 
 An offline forecaster for the make.fun bounty
 "Undervisited Radar: Rank the Next Roblox Breakout".
@@ -6,10 +6,12 @@ It reads one snapshot of Roblox game records and writes a ranked shortlist
 of the games under 25,000 total visits most likely to pass 100,000 visits
 within the following 30 days.
 
-This is a rebuild: the first version was rejected in round 1 not for its
-score but for its transcripts — the build session had started before the
-recording did — so every file here was written again from scratch in one
-recorded session.
+This is v3-lite, not a rebuild: the v2 forecaster underneath is untouched
+in structure, and three small signals were added on top of it after
+checking each one against the 12 practice weeks. The honest summary is
+up front: this version is a tie with v2 that ranks a few practice weeks
+slightly better, not a breakthrough. The numbers are below, including
+the ones that do not flatter it.
 
 ## Run
 
@@ -39,8 +41,7 @@ Each eligible game gets one number: its projected visits over the next
 - **Momentum.** The last two days against the days before them: a game
   already fading gets punished, a game still rising gets a small bonus.
 - **Staying power.** The favorites share nudges the score — players who
-  favorite a game tend to stick around. Session length turned out not to
-  add anything on the practice set, so it is not used.
+  favorite a game tend to stick around.
 - **Old games are out.** No breakout in the practice set is older than
   59 days (68 breakouts; 872 eligible games aged 60+ and none broke out),
   so games released 60+ days before the snapshot never take a slot.
@@ -62,41 +63,84 @@ Each eligible game gets one number: its projected visits over the next
   gets six picks at most at the usual bar of 1.2, or three picks at 1.6
   when the pulse is flat or negative.
 
+## What v3-lite adds
+
+Three nudges, each turned into a percentile rank inside the snapshot
+before it touches anything, so a quiet week and a viral week cannot fool
+them with different absolute levels:
+
+- **Acceleration** — mean daily visits of the last 3 days over the mean
+  of the 11 days before. Weight 0.6. Separates breakouts with AUC 0.76
+  on the practice weeks, though the very top of the range is spike games
+  that fade.
+- **Session length** — `avg_session_min`, a field the data has always
+  carried and v2 never used. Weight 0.3. AUC 0.66, steady on both halves
+  of a date split.
+- **Steadiness** — coefficient of variation of the 14 daily counts.
+  Weight 0.6, rewarding low variation. On its own this one hurts (the
+  flattest games never break out at all); it only earns its place in
+  combination with session length.
+
+And one rule that matters more than the nudges: **the nudges only
+reorder**. Every gate — the top bar, the pick bar, the count of strong
+games — is judged on the raw, un-nudged projection. The first version
+of this change let the nudged score move the gates, and a no-breakout
+week went from a perfect empty list to naming a game and scoring zero.
+The gates are the part of the program that knows when to stay quiet,
+and nothing else gets to move them.
+
+## What was tried and dropped
+
+- **Pure percentile ranking** (throwing the absolute projection away and
+  ranking by combined ranks): 0.35 on the practice set. Distance to the
+  goal is real information; ranks alone cannot see it.
+- **Calibrated list length** (fit a score-to-breakout-rate curve on the
+  earlier weeks, choose the length maximizing the expected score): 0.696
+  on the practice set, below doing nothing. Even the best-looking games
+  break out under 20% of the time, so the probabilities are too flat for
+  the optimization to bite. The list-shape rule stays.
+- **Name keywords** (simulator, tycoon, obby...) as a theme signal:
+  breakout rates per keyword sit within noise of the base rate, and the
+  rules say names carry no signal.
+- **Wilson like ratio, playing/visits, update freshness:** the fields do
+  not exist in the real snapshot JSON (verified on all 3,610 practice
+  records — only id, name, creator, visits, favorites, avg_session_min,
+  days_since_release, daily_visits). **Creator track record:** only 1–7
+  multi-game creators per snapshot, ~0 coverage.
+
 ## Results on the kit's public examples
 
-13/13 pass (the brief's example plus all 12 practice snapshots, scored with
-the bounty’s own checker at the dev bar of 0.4):
+13/13 pass (the brief's example plus all 12 practice snapshots, scored
+with the bounty’s own checker at the dev bar of 0.4):
 
-| case | breakouts | picks | score |
-| ---- | --------- | ----- | ----- |
-| ex1  | 1         | 1     | 1.000 |
-| p01  | 2         | 1     | 0.613 |
-| p02  | 2         | 1     | 0.613 |
-| p03  | 3         | 3     | 0.765 |
-| p04  | 5         | 3     | 0.509 |
-| p05  | 4         | 4     | 0.637 |
-| p06  | 7         | 6     | 0.409 |
-| p07  | 15        | 10    | 0.498 |
-| p08  | 14        | 10    | 0.763 |
-| p09  | 16        | 9     | 0.565 |
-| p10  | 0         | 0     | 1.000 |
-| p11  | 0         | 0     | 1.000 |
-| p12  | 0         | 0     | 1.000 |
+| case | breakouts | picks | score | v2 score |
+| ---- | --------- | ----- | ----- | -------- |
+| ex1  | 1         | 1     | 1.000 | 1.000 |
+| p01  | 2         | 1     | 0.613 | 0.613 |
+| p02  | 2         | 1     | 0.613 | 0.613 |
+| p03  | 3         | 3     | 0.765 | 0.765 |
+| p04  | 5         | 3     | 0.509 | 0.509 |
+| p05  | 4         | 4     | 0.637 | 0.637 |
+| p06  | 7         | 6     | 0.429 | 0.409 |
+| p07  | 15        | 10    | 0.502 | 0.498 |
+| p08  | 14        | 10    | 0.792 | 0.763 |
+| p09  | 16        | 9     | 0.568 | 0.565 |
+| p10  | 0         | 0     | 1.000 | 1.000 |
+| p11  | 0         | 0     | 1.000 | 1.000 |
+| p12  | 0         | 0     | 1.000 | 1.000 |
 
-Mean practice score 0.698 (the first version scored 0.692); the one change
-that moved anything is the viral week p07, 0.429 → 0.498, with no case
-going backwards.
+Mean practice score **0.702** (v2: 0.698). No case is worse than v2.
+Split by snapshot date, the gain is on both sides: early half 0.697 vs
+v2 0.692, late half 0.708 vs v2 0.704.
 
-As a check against overfitting the practice set, I also ran it on 12
-fresh weeks from a simulator I wrote from the rules' own description of
-how the snapshots are made (three quiet, three normal, three viral, three
-where nothing broke out — not the real hidden sim, only a stand-in): 9/12
-pass at the 0.4 bar, mean 0.576, against 9/12 and 0.570 for the first
-version, again with no case going backwards. The shared misses there — a
-normal week at 0.27, a viral week at 0.22, and one nothing week where a
-strong-looking game cleared the bar — are the algorithm's limits, not
-regressions: nothing in the snapshot shows a game about to fade, or one
-about to wake up.
+As a check against overfitting, I also ran it on 24 fresh weeks from a
+simulator I wrote from the rules' own description of how the snapshots
+are made (two seeds, three quiet, three normal, three viral, three where
+nothing broke out each — not the real hidden sim, only a stand-in): it
+matches the v2 mean exactly on both seeds (0.728 and 0.688), no
+regression and no gain either. Read that plainly: the new signals help a
+little on the real practice data and not at all on my stand-in weeks,
+so this version's edge, if it has one on the hidden set, is small.
 
 Two runs over the same input are byte-identical; a case takes ~0.2 s,
 well inside the 2 s cap.
