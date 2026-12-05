@@ -89,6 +89,31 @@ week went from a perfect empty list to naming a game and scoring zero.
 The gates are the part of the program that knows when to stay quiet,
 and nothing else gets to move them.
 
+## How each nudge earned its weight
+
+The weights were set by testing each signal on its own first, then in
+combination, on the 12 practice weeks — not by guessing:
+
+- **Acceleration** on its own lifts the practice mean by +0.006 (AUC
+  0.76), but the gain is uneven across the two halves of a date split,
+  so it gets 0.6 rather than more.
+- **Session length** on its own also lifts the practice mean by +0.006
+  (AUC 0.66), and it is the steadiest of the three: AUC 0.668 on the
+  early half, 0.650 on the late half. It gets 0.3 — smaller, because a
+  long session on its own is a weaker signal than a rising one.
+- **Steadiness** on its own is a trap. Rewarding low variation alone
+  drops the practice mean to 0.6717 (v2: 0.6977), and the direction is
+  backwards: AUC(−CV) is 0.39, meaning high variation predicts
+  breakouts, not low. The flattest games never break out at all. It
+  only survives at weight 0.6 in combination with session length,
+  where the interaction helps on practice — a long-session game that
+  is also steady is a different animal from a merely flat one.
+
+Together, practice mean **0.7023** against v2's 0.6977 (+0.0046):
+early half 0.6969 vs 0.6915, late half 0.7078 vs 0.7039. On the
+24 fresh simulator weeks (two seeds) the mean is 0.7275 and 0.6881 —
+exactly v2's numbers. Floor stays 13/13.
+
 ## What was tried and dropped
 
 - **Pure percentile ranking** (throwing the absolute projection away and
